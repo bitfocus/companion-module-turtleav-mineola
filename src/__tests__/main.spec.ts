@@ -312,3 +312,64 @@ describe('connecting to a JEF', () => {
 		await instance.destroy()
 	})
 })
+
+describe('the IO poll fetches what its feedbacks read', () => {
+	beforeEach(() => {
+		vi.useFakeTimers()
+	})
+	afterEach(() => {
+		vi.useRealTimers()
+	})
+
+	/**
+	 * A connected 2x2 with feedbacks on the given data, after its first poll. The dsp status is synthetic, shaped as
+	 * the Mineola's schema has it, with an output master that differs from the one in the connect-time captures.
+	 * @returns the comheads of the first poll, and the instance
+	 */
+	async function firstPoll(subscribed: ('inputs' | 'outputs' | 'power' | 'outputMaster')[]) {
+		const instance = new ModuleInstance({})
+		const payloads: Record<string, () => object> = {
+			get_information_status: informationStatus2x2,
+			get_input_status: inputStatus2x2,
+			get_output_status: outputStatus2x2,
+			get_preset_status: presetStatus,
+			get_dsp_status: () => ({
+				power: 0,
+				output_master_vol_value: 70,
+				output_master_vol_mute: 1,
+				comhead: 'get_dsp_status',
+			}),
+		}
+		const httpPost = vi.spyOn(instance, 'httpPost').mockImplementation(async (msg) => response(payloads[msg.comhead]()))
+		vi.spyOn(instance, 'updateAllDefs').mockImplementation(() => {})
+		for (const key of subscribed) instance.feedbackSubscriptions[key].add(`fb-${key}`)
+
+		await instance.configUpdated({ host: '10.0.0.9', verbose: false })
+		await vi.advanceTimersByTimeAsync(0)
+
+		// The first 4 requests are the connection's
+		const polled = httpPost.mock.calls.slice(4).map(([msg]) => msg.comhead)
+		return { instance, polled }
+	}
+
+	it('polls dsp for the output master when only inputs are polled, as the input status does not carry it', async () => {
+		const { instance, polled } = await firstPoll(['inputs', 'outputMaster'])
+
+		expect(polled).toEqual(['get_input_status', 'get_dsp_status'])
+		expect(instance.mineola.outputMasterVolume).toBe(70)
+		expect(instance.mineola.outputMasterMute).toBe(true)
+		await instance.destroy()
+	})
+
+	it.each([
+		{ subscribed: ['inputs', 'power'] as const, expected: ['get_input_status'] },
+		{ subscribed: ['outputs', 'power', 'outputMaster'] as const, expected: ['get_output_status'] },
+		{ subscribed: ['power'] as const, expected: ['get_dsp_status'] },
+		{ subscribed: ['outputMaster'] as const, expected: ['get_dsp_status'] },
+	])('with feedbacks on $subscribed, polls $expected', async ({ subscribed, expected }) => {
+		const { instance, polled } = await firstPoll([...subscribed])
+
+		expect(polled).toEqual(expected)
+		await instance.destroy()
+	})
+})

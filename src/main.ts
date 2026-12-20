@@ -326,11 +326,12 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 		try {
 			const shouldPollInputs = this.feedbackSubscriptions.inputs.size > 0
 			const shouldPollOutputs = this.mineola.capabilities.outputs > 0 && this.feedbackSubscriptions.outputs.size > 0
-			// Power and Output Master data included in both inputs and outputs response, only poll if we don't poll either of those
-			const shouldPollDsp =
-				(this.feedbackSubscriptions.power.size > 0 || this.feedbackSubscriptions.outputMaster.size > 0) &&
-				!shouldPollInputs &&
-				!shouldPollOutputs
+			// get_dsp_status carries power and the output master. Power also comes with the input and output status, but
+			// the output master only with the output status, so poll dsp for whatever those two leave out
+			const needsPower = this.feedbackSubscriptions.power.size > 0 && !shouldPollInputs && !shouldPollOutputs
+			const needsOutputMaster =
+				this.mineola.capabilities.outputMaster && this.feedbackSubscriptions.outputMaster.size > 0 && !shouldPollOutputs
+			const shouldPollDsp = needsPower || needsOutputMaster
 			// Fetch in parallel if needed
 			const requests = []
 			if (shouldPollInputs) {
