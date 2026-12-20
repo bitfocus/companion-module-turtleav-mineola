@@ -1,6 +1,6 @@
 {
 	"name": "turtleav-mineola",
-	"version": "2.0.0",
+	"version": "2.1.0",
 	"main": "dist/main.js",
 	"type": "module",
 	"scripts": {
@@ -23,7 +23,7 @@
 		"url": "git+https://github.com/bitfocus/companion-module-turtleav-mineola.git"
 	},
 	"engines": {
-		"node": "^26.5",
+		"node": "^26.15.1",
 		"yarn": "^4"
 	},
 	"dependencies": {

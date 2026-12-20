@@ -8,10 +8,6 @@ This module uses HTTP & WebSockets to control the Turtle AV Mineola audio proces
 - **Mineola 8x8:** `v1.10.09`
 - **JEF:** `v1.10.04`
 
-**JEF**
-
-The JEF has one mic input and no outputs. The module offers it the input, preset, reboot and information actions and feedbacks, and the Inputs preset. Output, Output Master and Power control are left out, as the JEF does not support them. Its input gain runs from -60dB to +12dB, and its sensitivity choices are 0dBu, -10dBu, -20dBu, -30dBu and -40dBu. It has 8 presets.
-
 ---
 
 ### Actions
