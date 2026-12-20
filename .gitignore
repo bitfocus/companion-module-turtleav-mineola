@@ -10,3 +10,5 @@ DEBUG-*
 
 /bench
 /coverage
+
+.DS_Store
