@@ -9,8 +9,9 @@ import type { AxiosResponse } from 'axios'
 import type { WebSocket } from 'ws'
 import { handleError } from '../errors.js'
 import { Mineola } from '../mineola.js'
+import { MODELS } from '../models.js'
 import { StatusManager } from '../status.js'
-import { ActionId, UpdateActions, type ActionSchema } from '../actions.js'
+import { ActionIdSystem, UpdateActions, type ActionSchema } from '../actions.js'
 import type ModuleInstance from '../main.js'
 
 /**
@@ -89,6 +90,7 @@ describe('Actions logger', () => {
 		const log = vi.fn()
 		const self = {
 			mineola: {
+				capabilities: MODELS['TAV-MINEOLA22XLR'].capabilities,
 				inputCount: 2,
 				outputCount: 2,
 				presetCount: 2,
@@ -101,13 +103,13 @@ describe('Actions logger', () => {
 			httpPost: vi.fn().mockResolvedValue({ data: { comhead: 'set_system_reboot', result: 1 } }),
 		} as unknown as ModuleInstance
 		UpdateActions(self)
-		const reboot = setActionDefinitions.mock.calls[0][0][ActionId.Reboot]
+		const reboot = setActionDefinitions.mock.calls[0][0][ActionIdSystem.Reboot]
 		if (!reboot) throw new Error('reboot action missing')
 
 		const event: CompanionActionEvent<Record<string, never>> = {
 			id: 'action-1',
 			controlId: 'bank-1',
-			actionId: ActionId.Reboot,
+			actionId: ActionIdSystem.Reboot,
 			surfaceId: undefined,
 			options: {},
 		}
@@ -124,66 +126,68 @@ describe('Device logger', () => {
 	const pair = [0, 0]
 	const createMineola = (verbose: boolean) =>
 		Mineola.createMineola(
-			response({
-				power: 1,
-				input_gain: pair,
-				input_mute: pair,
-				input_sensitivity: pair,
-				input_phantom_power: pair,
-				input_name: ['In 1', 'In 2'],
-				comhead: 'get_input_status',
-			}),
-			response({
-				power: 1,
-				output_master_vol_value: 50,
-				output_master_vol_mute: 0,
-				master_out_member: pair,
-				output_gain: pair,
-				output_volume_mute: pair,
-				output_audio_delay: pair,
-				output_name: ['Out 1', 'Out 2'],
-				select_level: pair,
-				comhead: 'get_output_status',
-			}),
-			response({
-				power: 1,
-				valid: [0, 0, 0, 0, 0],
-				name: ['', '', '', '', ''],
-				o_master_vol_value: 50,
-				o_master_vol_mute: 0,
-				comhead: 'get_preset_status',
-			}),
-			response({
-				power: 1,
-				model_name: 'TAV-MINEOLA22XLR',
-				...Object.fromEntries(
-					[
-						'version',
-						'mcu_version',
-						'depsdk',
-						'ip_hostname',
-						'mac_address',
-						'secondary_mac_address',
-						'ip_address',
-						'subnet_mask',
-						'gateway',
-						'static_ip_address',
-						'static_subnet_mask',
-						'static_gateway',
-						'secondary_ip_address',
-						'secondary_subnet_mask',
-						'secondary_gateway',
-						'secondary_static_ip_address',
-						'secondary_static_subnet_mask',
-						'secondary_static_gateway',
-						'def_hostname',
-					].map((key) => [key, 'x']),
-				),
-				output_master_vol_value: 50,
-				output_master_vol_mute: 0,
-				comhead: 'get_information_status',
-				result: 1,
-			}),
+			{
+				info: response({
+					power: 1,
+					model_name: 'TAV-MINEOLA22XLR',
+					...Object.fromEntries(
+						[
+							'version',
+							'mcu_version',
+							'depsdk',
+							'ip_hostname',
+							'mac_address',
+							'secondary_mac_address',
+							'ip_address',
+							'subnet_mask',
+							'gateway',
+							'static_ip_address',
+							'static_subnet_mask',
+							'static_gateway',
+							'secondary_ip_address',
+							'secondary_subnet_mask',
+							'secondary_gateway',
+							'secondary_static_ip_address',
+							'secondary_static_subnet_mask',
+							'secondary_static_gateway',
+							'def_hostname',
+						].map((key) => [key, 'x']),
+					),
+					output_master_vol_value: 50,
+					output_master_vol_mute: 0,
+					comhead: 'get_information_status',
+					result: 1,
+				}),
+				inputs: response({
+					power: 1,
+					input_gain: pair,
+					input_mute: pair,
+					input_sensitivity: pair,
+					input_phantom_power: pair,
+					input_name: ['In 1', 'In 2'],
+					comhead: 'get_input_status',
+				}),
+				outputs: response({
+					power: 1,
+					output_master_vol_value: 50,
+					output_master_vol_mute: 0,
+					master_out_member: pair,
+					output_gain: pair,
+					output_volume_mute: pair,
+					output_audio_delay: pair,
+					output_name: ['Out 1', 'Out 2'],
+					select_level: pair,
+					comhead: 'get_output_status',
+				}),
+				presets: response({
+					power: 1,
+					valid: [0, 0, 0, 0, 0],
+					name: ['', '', '', '', ''],
+					o_master_vol_value: 50,
+					o_master_vol_mute: 0,
+					comhead: 'get_preset_status',
+				}),
+			},
 			() => verbose,
 			vi.fn(),
 		)

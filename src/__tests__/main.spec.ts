@@ -3,7 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import axios, { CanceledError, type AxiosInstance } from 'axios'
 import ModuleInstance from '../main.js'
 import type { HttpMessage } from '../types.js'
-import { informationStatus2x2, inputStatus2x2, outputStatus2x2, presetStatus, response } from './fixtures.js'
+import {
+	informationStatus2x2,
+	informationStatusJef,
+	inputStatus2x2,
+	inputStatusJef,
+	outputStatus2x2,
+	presetStatus,
+	presetStatusJef,
+	response,
+	unsupportedJef,
+} from './fixtures.js'
 
 const logger = vi.hoisted(() => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }))
 
@@ -266,5 +276,39 @@ describe('polling torn down by a config change or destroy', () => {
 
 		expect(httpPost).toHaveBeenCalledTimes(10)
 		expect(logger.error).not.toHaveBeenCalled()
+	})
+})
+
+describe('connecting to a JEF', () => {
+	beforeEach(() => {
+		vi.useFakeTimers()
+	})
+	afterEach(() => {
+		vi.useRealTimers()
+	})
+
+	it('identifies it first, and never asks for the outputs it does not have', async () => {
+		const instance = new ModuleInstance({})
+		// As the JEF answers, including the error it gives for get_output_status
+		const payloads: Record<string, () => object> = {
+			get_information_status: informationStatusJef,
+			get_input_status: inputStatusJef,
+			get_preset_status: presetStatusJef,
+			get_output_status: () => unsupportedJef('get_output_status'),
+		}
+		const httpPost = vi.spyOn(instance, 'httpPost').mockImplementation(async (msg) => response(payloads[msg.comhead]()))
+		const updateAllDefs = vi.spyOn(instance, 'updateAllDefs').mockImplementation(() => {})
+
+		await instance.configUpdated({ host: '10.0.0.9', verbose: false })
+		await vi.advanceTimersByTimeAsync(0)
+
+		expect(httpPost.mock.calls.map(([msg]) => msg.comhead)).toEqual([
+			'get_information_status',
+			'get_input_status',
+			'get_preset_status',
+		])
+		expect(instance.mineola.model).toBe('TAV-JEF')
+		expect(updateAllDefs).toHaveBeenCalledTimes(1)
+		await instance.destroy()
 	})
 })

@@ -6,9 +6,24 @@ import type {
 	CompanionUpgradeContext,
 } from '@companion-module/base'
 import { UpgradeScripts, numericActionOptionsApi2, numericFeedbackOptionsApi2 } from '../upgrades.js'
-import { ActionId, UpdateActions } from '../actions.js'
-import { FeedbackId, UpdateFeedbacks } from '../feedbacks.js'
+import {
+	ActionIdInput,
+	ActionIdOutput,
+	ActionIdOutputMaster,
+	ActionIdPreset,
+	ActionIdSystem,
+	UpdateActions,
+} from '../actions.js'
+import {
+	FeedbackIdInput,
+	FeedbackIdOutput,
+	FeedbackIdOutputMaster,
+	FeedbackIdPreset,
+	FeedbackIdSystem,
+	UpdateFeedbacks,
+} from '../feedbacks.js'
 import type ModuleInstance from '../main.js'
+import { MODELS } from '../models.js'
 import type { ModuleConfig } from '../config.js'
 
 /**
@@ -56,7 +71,7 @@ describe('API 2.0 numeric option upgrade script', () => {
 	})
 
 	it('converts a stored channel string to a number', () => {
-		const existing = action(ActionId.OutputMute, { channel: v('3'), state: v(2) })
+		const existing = action(ActionIdOutput.OutputMute, { channel: v('3'), state: v(2) })
 		const result = run([existing])
 
 		expect(result.updatedActions).toEqual([existing])
@@ -64,9 +79,9 @@ describe('API 2.0 numeric option upgrade script', () => {
 	})
 
 	it('converts volume, gain and delay, keeping sign and decimals', () => {
-		const volume = action(ActionId.OutputMasterVolume, { volume: v('-5'), relative: v(true) })
-		const inputGain = action(ActionId.InputGain, { channel: v('2'), gain: v('1.5'), relative: v(false) })
-		const delay = action(ActionId.OutputDelay, { channel: v('16'), delay: v('25'), relative: v(false) })
+		const volume = action(ActionIdOutputMaster.OutputMasterVolume, { volume: v('-5'), relative: v(true) })
+		const inputGain = action(ActionIdInput.InputGain, { channel: v('2'), gain: v('1.5'), relative: v(false) })
+		const delay = action(ActionIdOutput.OutputDelay, { channel: v('16'), delay: v('25'), relative: v(false) })
 		run([volume, inputGain, delay])
 
 		expect(volume.options.volume).toEqual({ isExpression: false, value: -5 })
@@ -76,21 +91,25 @@ describe('API 2.0 numeric option upgrade script', () => {
 	})
 
 	it('turns a variable into an expression', () => {
-		const existing = action(ActionId.InputMute, { channel: v('$(internal:custom_ch)'), state: v(1) })
+		const existing = action(ActionIdInput.InputMute, { channel: v('$(internal:custom_ch)'), state: v(1) })
 		run([existing])
 
 		expect(existing.options.channel).toEqual({ isExpression: true, value: '$(internal:custom_ch)' })
 	})
 
 	it('wraps mixed text and variables in parseVariables', () => {
-		const existing = action(ActionId.OutputGain, { channel: v('1'), gain: v('-$(internal:g)'), relative: v(true) })
+		const existing = action(ActionIdOutput.OutputGain, {
+			channel: v('1'),
+			gain: v('-$(internal:g)'),
+			relative: v(true),
+		})
 		run([existing])
 
 		expect(existing.options.gain).toEqual({ isExpression: true, value: 'parseVariables("-$(internal:g)")' })
 	})
 
 	it('leaves non-numeric options alone, including a name that looks like a number', () => {
-		const existing = action(ActionId.InputName, { channel: v('1'), name: v('12') })
+		const existing = action(ActionIdInput.InputName, { channel: v('1'), name: v('12') })
 		run([existing])
 
 		expect(existing.options.name).toEqual(v('12'))
@@ -98,10 +117,10 @@ describe('API 2.0 numeric option upgrade script', () => {
 	})
 
 	it('does not report actions it had nothing to convert', () => {
-		const power = action(ActionId.Power, { state: v(2) })
-		const alreadyNumber = action(ActionId.PresetRecall, { channel: v(4) })
-		const alreadyExpression = action(ActionId.PresetSave, { channel: { isExpression: true, value: '1 + 1' } })
-		const missingOption = action(ActionId.PresetClear, {})
+		const power = action(ActionIdSystem.Power, { state: v(2) })
+		const alreadyNumber = action(ActionIdPreset.PresetRecall, { channel: v(4) })
+		const alreadyExpression = action(ActionIdPreset.PresetSave, { channel: { isExpression: true, value: '1 + 1' } })
+		const missingOption = action(ActionIdPreset.PresetClear, {})
 		const result = run([power, alreadyNumber, alreadyExpression, missingOption])
 
 		expect(result.updatedActions).toEqual([])
@@ -109,8 +128,8 @@ describe('API 2.0 numeric option upgrade script', () => {
 	})
 
 	it('converts feedback channels, and skips feedbacks without one', () => {
-		const channelFeedback = feedback(FeedbackId.OutputLevel, { channel: v('8') })
-		const infoFeedback = feedback(FeedbackId.InfoModel, {})
+		const channelFeedback = feedback(FeedbackIdOutput.OutputLevel, { channel: v('8') })
+		const infoFeedback = feedback(FeedbackIdSystem.InfoModel, {})
 		const result = run([], [channelFeedback, infoFeedback])
 
 		expect(result.updatedFeedbacks).toEqual([channelFeedback])
@@ -128,6 +147,7 @@ function fakeInstance() {
 	const setFeedbackDefinitions = vi.fn<(defs: Record<string, DefinitionLike>) => void>()
 	const self = {
 		mineola: {
+			capabilities: MODELS['TAV-MINEOLA44XLR'].capabilities,
 			inputCount: 4,
 			outputCount: 4,
 			presetCount: 5,
@@ -160,8 +180,18 @@ describe('upgrade maps match the current definitions', () => {
 			.map((o) => o.id)
 
 	it('defines every action and feedback id in the enums', () => {
-		expect(Object.keys(actionDefs).sort()).toEqual(Object.values(ActionId).sort())
-		expect(Object.keys(feedbackDefs).sort()).toEqual(Object.values(FeedbackId).sort())
+		const actionIds = [ActionIdInput, ActionIdOutput, ActionIdOutputMaster, ActionIdPreset, ActionIdSystem].flatMap(
+			(ids) => Object.values(ids),
+		)
+		const feedbackIds = [
+			FeedbackIdInput,
+			FeedbackIdOutput,
+			FeedbackIdOutputMaster,
+			FeedbackIdPreset,
+			FeedbackIdSystem,
+		].flatMap((ids) => Object.values(ids))
+		expect(Object.keys(actionDefs).sort()).toEqual(actionIds.sort())
+		expect(Object.keys(feedbackDefs).sort()).toEqual(feedbackIds.sort())
 	})
 
 	it.each(Object.entries(numericActionOptionsApi2))('action %s: converted options hold numbers', (id, keys) => {

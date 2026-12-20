@@ -53,8 +53,13 @@ export type ComHeadMessageTypes = GetMessage | SetMessage
 export const OutputLevel = ['+20dBu', '+14dBu', '+4dBu', '0dBV', '-18dBV'] as const
 export type OutputLevel = (typeof OutputLevel)[number]
 
+/** The Mineola models' input sensitivities, by the id the device uses */
 export const InputSensitivity = ['+24dBu', '+14dBu', '+4dBu', '0dBV', '-18dBV', '-35dBV'] as const
 export type InputSensitivity = (typeof InputSensitivity)[number]
+
+/** The JEF's mic input sensitivities, by the id the device uses. From the JEF's web UI (firmware V1.10.04) */
+export const JefInputSensitivity = ['0dBu', '-10dBu', '-20dBu', '-30dBu', '-40dBu'] as const
+export type JefInputSensitivity = (typeof JefInputSensitivity)[number]
 
 export const EqTypes = ['PARAMETRIC', 'HIGHPASS', 'LOWPASS', 'HIGH_SHELF', 'LOW_SHELF'] as const
 export type EqTypes = (typeof EqTypes)[number]

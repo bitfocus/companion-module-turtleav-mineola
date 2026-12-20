@@ -6,8 +6,9 @@ import {
 } from '@companion-module/base'
 import type ModuleInstance from './main.js'
 import type { ModuleTypes } from './main.js'
-import { ActionId, MUTE_CHOICES } from './actions.js'
-import { FeedbackId } from './feedbacks.js'
+import { ActionIdInput, ActionIdOutput } from './actions.js'
+import { MUTE_CHOICES } from './actions/consts.js'
+import { FeedbackIdInput, FeedbackIdOutput } from './feedbacks.js'
 import { CompositeElementId, METER_PADDING, METER_THICKNESS } from './composites.js'
 
 export enum PresetId {
@@ -34,18 +35,18 @@ const CHANNEL_IDS = {
 	input: {
 		label: 'Input',
 		presetId: PresetId.InputChannel,
-		name: FeedbackId.InputName,
-		level: FeedbackId.InputSignalLevel,
-		mute: FeedbackId.InputMute,
-		toggleMute: ActionId.InputMute,
+		name: FeedbackIdInput.InputName,
+		level: FeedbackIdInput.InputSignalLevel,
+		mute: FeedbackIdInput.InputMute,
+		toggleMute: ActionIdInput.InputMute,
 	},
 	output: {
 		label: 'Output',
 		presetId: PresetId.OutputChannel,
-		name: FeedbackId.OutputName,
-		level: FeedbackId.OutputSignalLevel,
-		mute: FeedbackId.OutputMute,
-		toggleMute: ActionId.OutputMute,
+		name: FeedbackIdOutput.OutputName,
+		level: FeedbackIdOutput.OutputSignalLevel,
+		mute: FeedbackIdOutput.OutputMute,
+		toggleMute: ActionIdOutput.OutputMute,
 	},
 } as const
 
@@ -129,38 +130,38 @@ function channelPreset(kind: ChannelKind): CompanionLayeredButtonPresetDefinitio
 }
 
 export function UpdatePresets(self: ModuleInstance): void {
+	const hasOutputs = self.mineola.capabilities.outputs > 0
 	const presets: CompanionPresetDefinitions<ModuleTypes> = {
 		[PresetId.InputChannel]: channelPreset('input'),
-		[PresetId.OutputChannel]: channelPreset('output'),
+		// The output actions and feedbacks it uses aren't defined for a model without outputs
+		[PresetId.OutputChannel]: hasOutputs ? channelPreset('output') : undefined,
 	}
 
 	const templateValues = (label: string, names: readonly string[]) =>
 		names.map((name, index) => ({ name: `${label} ${index + 1}: ${name}`, value: index + 1 }))
 
-	const structure: CompanionPresetSection<ModuleTypes>[] = [
+	const definitions: CompanionPresetSection<ModuleTypes>['definitions'] = [
 		{
-			id: 'channels',
-			name: 'Channels',
-			definitions: [
-				{
-					id: 'inputs',
-					type: 'template',
-					name: 'Inputs',
-					presetId: PresetId.InputChannel,
-					templateVariableName: CHANNEL_VARIABLE,
-					templateValues: templateValues('Input', self.mineola.inputs.input_name),
-				},
-				{
-					id: 'outputs',
-					type: 'template',
-					name: 'Outputs',
-					presetId: PresetId.OutputChannel,
-					templateVariableName: CHANNEL_VARIABLE,
-					templateValues: templateValues('Output', self.mineola.outputs.output_name),
-				},
-			],
+			id: 'inputs',
+			type: 'template',
+			name: 'Inputs',
+			presetId: PresetId.InputChannel,
+			templateVariableName: CHANNEL_VARIABLE,
+			templateValues: templateValues('Input', self.mineola.inputs.input_name),
 		},
 	]
+	if (hasOutputs) {
+		definitions.push({
+			id: 'outputs',
+			type: 'template',
+			name: 'Outputs',
+			presetId: PresetId.OutputChannel,
+			templateVariableName: CHANNEL_VARIABLE,
+			templateValues: templateValues('Output', self.mineola.outputs.output_name),
+		})
+	}
+
+	const structure: CompanionPresetSection<ModuleTypes>[] = [{ id: 'channels', name: 'Channels', definitions }]
 
 	self.setPresetDefinitions(structure, presets)
 }

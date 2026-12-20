@@ -9,6 +9,7 @@ import { UpdatePresets } from './presets.js'
 import { UpdateCompositeElements, type CompositeElementSchema } from './composites.js'
 import { StatusManager } from './status.js'
 import { Mineola, type MineolaStateEvent } from './mineola.js'
+import { MODELS } from './models.js'
 import type { HttpMessage } from './types.js'
 import axios, { AxiosInstance, AxiosResponse } from 'axios'
 import { WebSocket } from 'ws'
@@ -244,19 +245,18 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 	}
 
 	async #setupDevice(): Promise<void> {
-		// Fetch all initial state in parallel
-		const [inputs, outputs, presets, info] = await Promise.all([
+		// The model decides what else to ask for: the JEF refuses get_output_status as unsupported
+		const info = await this.httpPost({ comhead: 'get_information_status' })
+		const model = Mineola.identify(info)
+		this.log('info', `Connected to ${model}`)
+		const [inputs, presets, outputs] = await Promise.all([
 			this.httpPost({ comhead: 'get_input_status' }),
-			this.httpPost({ comhead: 'get_output_status' }),
 			this.httpPost({ comhead: 'get_preset_status' }),
-			this.httpPost({ comhead: 'get_information_status' }),
+			MODELS[model].capabilities.outputs > 0 ? this.httpPost({ comhead: 'get_output_status' }) : undefined,
 		])
 
 		this.mineola = Mineola.createMineola(
-			inputs,
-			outputs,
-			presets,
-			info,
+			{ info, inputs, presets, outputs },
 			() => this.verbose,
 			(err) => handleError(err, this),
 		)
@@ -325,7 +325,7 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 
 		try {
 			const shouldPollInputs = this.feedbackSubscriptions.inputs.size > 0
-			const shouldPollOutputs = this.feedbackSubscriptions.outputs.size > 0
+			const shouldPollOutputs = this.mineola.capabilities.outputs > 0 && this.feedbackSubscriptions.outputs.size > 0
 			// Power and Output Master data included in both inputs and outputs response, only poll if we don't poll either of those
 			const shouldPollDsp =
 				(this.feedbackSubscriptions.power.size > 0 || this.feedbackSubscriptions.outputMaster.size > 0) &&

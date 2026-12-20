@@ -1,24 +1,7 @@
 import { isEqual } from 'es-toolkit'
-import {
-	InputStatusSchema,
-	InputStatusSchema2,
-	InputStatusSchema4,
-	InputStatusSchema8,
-	InputStatusSchema16,
-	OutputStatusSchema,
-	OutputStatusSchema2,
-	OutputStatusSchema4,
-	OutputStatusSchema8,
-	OutputStatusSchema16,
-	PresetStatusSchema,
-	InformationStatusSchema,
-	DSPStatusSchema,
-	WebSocketMessageSchema2,
-	WebSocketMessageSchema4,
-	WebSocketMessageSchema8,
-	WebSocketMessageSchema16,
-} from './schemas.js'
-import type { InputStatus, OutputStatus, PresetStatus, InformationStatus, LevelStatus } from './schemas.js'
+import { ModelNameSchema, type DeviceSchemas } from './schemas.js'
+import type { DSPStatus, InputStatus, OutputStatus, PresetStatus, InformationStatus, LevelStatus } from './schemas.js'
+import { MODELS, isModel, type Model, type ModelCapabilities } from './models.js'
 import { AxiosResponse } from 'axios'
 import { ZodError, type ZodType } from 'zod'
 import type { WebSocket } from 'ws'
@@ -53,11 +36,34 @@ export interface MineolaEvents {
 /** The events that carry device state, which feedbacks subscribe to — everything except channelNames */
 export type MineolaStateEvent = Exclude<keyof MineolaEvents, 'channelNames'>
 
+/** The responses a Mineola is built from, as fetched at connect */
+export type MineolaResponses = {
+	info: AxiosResponse<unknown>
+	inputs: AxiosResponse<unknown>
+	presets: AxiosResponse<unknown>
+	/** Only for a model with outputs: the others refuse get_output_status */
+	outputs?: AxiosResponse<unknown>
+}
+
+type MineolaState = {
+	inputs: InputStatus
+	outputs: OutputStatus | undefined
+	presets: PresetStatus
+	info: InformationStatus
+}
+
+const NO_LEVELS: readonly number[] = []
+
+/** A device of any supported model. Despite the name, that includes the JEF */
 export class Mineola extends EventEmitter<MineolaEvents> {
-	#inputs!: InputStatus
-	#outputs!: OutputStatus
-	#presets!: PresetStatus
-	#information!: InformationStatus
+	public readonly model: Model
+	public readonly capabilities: ModelCapabilities
+	#schemas: DeviceSchemas
+	#inputs: InputStatus
+	/** Undefined for a model without outputs */
+	#outputs: OutputStatus | undefined
+	#presets: PresetStatus
+	#information: InformationStatus
 	#levels: LevelStatus = {
 		input_level: [] as number[],
 		output_level: [] as number[],
@@ -68,79 +74,54 @@ export class Mineola extends EventEmitter<MineolaEvents> {
 		volume: 0,
 		mute: false,
 	}
-	#websocketParser:
-		| typeof WebSocketMessageSchema2
-		| typeof WebSocketMessageSchema4
-		| typeof WebSocketMessageSchema8
-		| typeof WebSocketMessageSchema16 = WebSocketMessageSchema2
-	#inputParser:
-		typeof InputStatusSchema2 | typeof InputStatusSchema4 | typeof InputStatusSchema8 | typeof InputStatusSchema16 =
-		InputStatusSchema2
-	#outputParser:
-		typeof OutputStatusSchema2 | typeof OutputStatusSchema4 | typeof OutputStatusSchema8 | typeof OutputStatusSchema16 =
-		OutputStatusSchema2
 	#isVerbose: () => boolean
 	#onError: (err: unknown) => void
 
-	private constructor(
-		inputs: InputStatus,
-		outputs: OutputStatus,
-		presets: PresetStatus,
-		info: InformationStatus,
-		isVerbose: () => boolean,
-		onError: (err: unknown) => void,
-	) {
+	private constructor(model: Model, state: MineolaState, isVerbose: () => boolean, onError: (err: unknown) => void) {
 		super()
+		this.model = model
+		this.capabilities = MODELS[model].capabilities
+		this.#schemas = MODELS[model].schemas
 		this.#isVerbose = isVerbose
 		this.#onError = onError
-		switch (info.model_name) {
-			case 'TAV-MINEOLA22XLR':
-				this.#websocketParser = WebSocketMessageSchema2
-				this.#inputParser = InputStatusSchema2
-				this.#outputParser = OutputStatusSchema2
-				break
-			case 'TAV-MINEOLA44XLR':
-				this.#websocketParser = WebSocketMessageSchema4
-				this.#inputParser = InputStatusSchema4
-				this.#outputParser = OutputStatusSchema4
-				break
-			case 'TAV-PHOENIX88':
-			case 'TAV-MINEOLA88XLR':
-				this.#websocketParser = WebSocketMessageSchema8
-				this.#inputParser = InputStatusSchema8
-				this.#outputParser = OutputStatusSchema8
-				break
-			case 'TAV-MINEOLA1616XLR':
-				this.#websocketParser = WebSocketMessageSchema16
-				this.#inputParser = InputStatusSchema16
-				this.#outputParser = OutputStatusSchema16
-				break
-			default:
-				throw new Error('Unrecognised device model, can not initalize')
-		}
-		this.#inputs = inputs
-		this.#outputs = outputs
-		this.#presets = presets
-		this.#information = info
-		this.power = info.power
-		this.outputMasterMute = info.output_master_vol_mute
-		this.outputMasterVolume = info.output_master_vol_value
+		this.#inputs = state.inputs
+		this.#outputs = state.outputs
+		this.#presets = state.presets
+		this.#information = state.info
+		this.power = state.info.power
+		this.#updateOutputMaster(state.info)
 	}
 
+	/**
+	 * The model that sent a get_information_status reply, which decides what else to fetch and how to parse it
+	 * @throws for a model the module doesn't support
+	 */
+	public static identify(info: AxiosResponse<unknown>): Model {
+		const { model_name } = parseOrThrow(ModelNameSchema, info.data)
+		if (!isModel(model_name)) throw new Error(`Unrecognised device model ${model_name}, can not initialise`)
+		return model_name
+	}
+
+	/** @throws for an unsupported model, a reply that doesn't fit the model's schemas, or missing outputs */
 	public static createMineola(
-		ins: AxiosResponse<any, any>,
-		outs: AxiosResponse<any, any>,
-		presets: AxiosResponse<any, any>,
-		info: AxiosResponse<any, any>,
+		responses: MineolaResponses,
 		isVerbose: () => boolean,
 		onError: (err: unknown) => void,
 	): Mineola {
-		const inputStatus = parseOrThrow(InputStatusSchema, ins.data)
-		const outputStatus = parseOrThrow(OutputStatusSchema, outs.data)
-		const presetStatus = parseOrThrow(PresetStatusSchema, presets.data)
-		const infoStatus = parseOrThrow(InformationStatusSchema, info.data)
-
-		return new Mineola(inputStatus, outputStatus, presetStatus, infoStatus, isVerbose, onError)
+		const model = Mineola.identify(responses.info)
+		const { schemas } = MODELS[model]
+		let outputs: OutputStatus | undefined
+		if (schemas.output) {
+			if (!responses.outputs) throw new Error(`${model} has outputs, but no output status was fetched`)
+			outputs = parseOrThrow(schemas.output, responses.outputs.data)
+		}
+		const state: MineolaState = {
+			info: parseOrThrow(schemas.information, responses.info.data),
+			inputs: parseOrThrow(schemas.input, responses.inputs.data),
+			presets: parseOrThrow(schemas.preset, responses.presets.data),
+			outputs,
+		}
+		return new Mineola(model, state, isVerbose, onError)
 	}
 
 	/** Verbose-only detail, gated on the connection's Verbose Logs setting */
@@ -153,7 +134,7 @@ export class Mineola extends EventEmitter<MineolaEvents> {
 		const data = typeof msg.data == 'string' ? JSON.parse(msg.data) : msg.data
 		this.#debug({ type: typeof data, data })
 		if (typeof data !== 'object' || Object.keys(data).length == 0) return
-		const result = this.#websocketParser.safeParse(data)
+		const result = this.#schemas.webSocket.safeParse(data)
 		if (result.success) {
 			const status = result.data
 
@@ -176,8 +157,7 @@ export class Mineola extends EventEmitter<MineolaEvents> {
 
 				case 'get_dsp_status':
 					this.power = status.power
-					this.outputMasterMute = status.output_master_vol_mute
-					this.outputMasterVolume = status.output_master_vol_value
+					this.#updateOutputMaster(status)
 					break
 
 				case 'get_level':
@@ -185,7 +165,11 @@ export class Mineola extends EventEmitter<MineolaEvents> {
 					this.#updatelevels(status)
 					break
 
+				// Not used yet. Parsed so that a change to the device's messages is reported rather than missed
 				case 'get_peq_status':
+				case 'get_input_peq':
+				case 'get_comp':
+				case 'get_exp':
 				case 'get_system_status':
 				case 'get_network':
 					break
@@ -207,10 +191,9 @@ export class Mineola extends EventEmitter<MineolaEvents> {
 
 	#updateOutputs(outs: OutputStatus): void {
 		this.power = outs.power
-		this.outputMasterMute = outs.output_master_vol_mute
-		this.outputMasterVolume = outs.output_master_vol_value
+		this.#updateOutputMaster(outs)
 		if (isEqual(this.#outputs, outs)) return
-		const namesChanged = !isEqual(this.#outputs.output_name, outs.output_name)
+		const namesChanged = !isEqual(this.#outputs?.output_name, outs.output_name)
 		this.#outputs = outs
 		this.emit('outputs')
 		if (namesChanged) this.emit('channelNames')
@@ -218,8 +201,11 @@ export class Mineola extends EventEmitter<MineolaEvents> {
 
 	#updatePresets(presets: PresetStatus): void {
 		this.power = presets.power
-		this.outputMasterMute = presets.o_master_vol_mute
-		this.outputMasterVolume = presets.o_master_vol_value
+		// The one message that names the output master's fields differently
+		if ('o_master_vol_mute' in presets) {
+			this.outputMasterMute = presets.o_master_vol_mute
+			this.outputMasterVolume = presets.o_master_vol_value
+		}
 		if (isEqual(this.#presets, presets)) return
 		const namesChanged = !isEqual(this.#presets.name, presets.name)
 		this.#presets = presets
@@ -229,11 +215,23 @@ export class Mineola extends EventEmitter<MineolaEvents> {
 
 	#updateInformation(info: InformationStatus): void {
 		this.power = info.power
-		this.outputMasterMute = info.output_master_vol_mute
-		this.outputMasterVolume = info.output_master_vol_value
+		this.#updateOutputMaster(info)
 		if (isEqual(this.#information, info)) return
 		this.#information = info
 		this.emit('information')
+	}
+
+	/** The models with an output master report it in most status messages. The JEF has none, and reports neither */
+	#updateOutputMaster(status: InformationStatus | DSPStatus | OutputStatus): void {
+		if (!('output_master_vol_mute' in status)) return
+		this.outputMasterMute = status.output_master_vol_mute
+		this.outputMasterVolume = status.output_master_vol_value
+	}
+
+	/** @throws for a model without outputs. Only the output actions call this, and only models with outputs get them */
+	#requireOutputs(): OutputStatus {
+		if (!this.#outputs) throw new Error(`${this.model} has no outputs`)
+		return this.#outputs
 	}
 
 	#updatelevels(levels: LevelStatus) {
@@ -243,30 +241,30 @@ export class Mineola extends EventEmitter<MineolaEvents> {
 	}
 
 	// Public setters for HTTP responses
-	public set inputs(inputs: AxiosResponse<any, any>) {
-		const ins = parseOrThrow(this.#inputParser, inputs.data)
+	public set inputs(inputs: AxiosResponse<unknown>) {
+		const ins = parseOrThrow(this.#schemas.input, inputs.data)
 		this.#updateInputs(ins)
 	}
 
-	public set outputs(outputs: AxiosResponse<any, any>) {
-		const outs = parseOrThrow(this.#outputParser, outputs.data)
+	public set outputs(outputs: AxiosResponse<unknown>) {
+		if (!this.#schemas.output) throw new Error(`${this.model} has no outputs`)
+		const outs = parseOrThrow(this.#schemas.output, outputs.data)
 		this.#updateOutputs(outs)
 	}
 
-	public set presets(preset: AxiosResponse<any, any>) {
-		const presets = parseOrThrow(PresetStatusSchema, preset.data)
+	public set presets(preset: AxiosResponse<unknown>) {
+		const presets = parseOrThrow(this.#schemas.preset, preset.data)
 		this.#updatePresets(presets)
 	}
 
-	public set info(info: AxiosResponse<any, any>) {
-		const information = parseOrThrow(InformationStatusSchema, info.data)
+	public set info(info: AxiosResponse<unknown>) {
+		const information = parseOrThrow(this.#schemas.information, info.data)
 		this.#updateInformation(information)
 	}
 
-	public set dsp(status: AxiosResponse<any, any>) {
-		const dsp = parseOrThrow(DSPStatusSchema, status.data)
-		this.outputMasterMute = dsp.output_master_vol_mute
-		this.outputMasterVolume = dsp.output_master_vol_value
+	public set dsp(status: AxiosResponse<unknown>) {
+		const dsp = parseOrThrow(this.#schemas.dsp, status.data)
+		this.#updateOutputMaster(dsp)
 		this.power = dsp.power
 	}
 
@@ -276,8 +274,9 @@ export class Mineola extends EventEmitter<MineolaEvents> {
 		return this.#inputs
 	}
 
+	/** @throws for a model without outputs: check `capabilities.outputs` first */
 	public get outputs(): Readonly<OutputStatus> {
-		return this.#outputs
+		return this.#requireOutputs()
 	}
 
 	public get presets(): Readonly<PresetStatus> {
@@ -293,7 +292,7 @@ export class Mineola extends EventEmitter<MineolaEvents> {
 	}
 
 	get outputCount(): number {
-		return this.#outputs.output_name.length
+		return this.#outputs?.output_name.length ?? 0
 	}
 
 	get presetCount(): number {
@@ -316,8 +315,9 @@ export class Mineola extends EventEmitter<MineolaEvents> {
 		return this.#levels.input_level
 	}
 
+	/** Empty for a model without outputs */
 	public get levelsOutput(): Readonly<number[]> {
-		return this.#levels.output_level
+		return 'output_level' in this.#levels ? this.#levels.output_level : NO_LEVELS
 	}
 
 	// Public setters
@@ -341,44 +341,50 @@ export class Mineola extends EventEmitter<MineolaEvents> {
 	}
 
 	set outputMasterMember(value: { source: number; onoff: boolean }) {
-		if (this.#outputs.master_out_member[value.source] == undefined) throw new Error('Output out of range')
-		if (this.#outputs.master_out_member[value.source] === value.onoff) return
-		this.#outputs.master_out_member[value.source] = value.onoff
+		const outputs = this.#requireOutputs()
+		if (outputs.master_out_member[value.source] == undefined) throw new Error('Output out of range')
+		if (outputs.master_out_member[value.source] === value.onoff) return
+		outputs.master_out_member[value.source] = value.onoff
 		this.emit('outputs')
 	}
 
 	set outputGain(value: { source: number; gain: number }) {
-		if (this.#outputs.output_gain[value.source] == undefined) throw new Error('Output out of range')
-		if (this.#outputs.output_gain[value.source] == value.gain) return
-		this.#outputs.output_gain[value.source] = value.gain
+		const outputs = this.#requireOutputs()
+		if (outputs.output_gain[value.source] == undefined) throw new Error('Output out of range')
+		if (outputs.output_gain[value.source] == value.gain) return
+		outputs.output_gain[value.source] = value.gain
 		this.emit('outputs')
 	}
 
 	set outputLevel(value: { source: number; level: number }) {
-		if (this.#outputs.select_level[value.source] == undefined) throw new Error('Output out of range')
-		if (this.#outputs.select_level[value.source] == value.level) return
-		this.#outputs.select_level[value.source] = value.level
+		const outputs = this.#requireOutputs()
+		if (outputs.select_level[value.source] == undefined) throw new Error('Output out of range')
+		if (outputs.select_level[value.source] == value.level) return
+		outputs.select_level[value.source] = value.level
 		this.emit('outputs')
 	}
 
 	set outputDelay(value: { source: number; delay: number }) {
-		if (this.#outputs.output_audio_delay[value.source] == undefined) throw new Error('Output out of range')
-		if (this.#outputs.output_audio_delay[value.source] == value.delay) return
-		this.#outputs.output_audio_delay[value.source] = value.delay
+		const outputs = this.#requireOutputs()
+		if (outputs.output_audio_delay[value.source] == undefined) throw new Error('Output out of range')
+		if (outputs.output_audio_delay[value.source] == value.delay) return
+		outputs.output_audio_delay[value.source] = value.delay
 		this.emit('outputs')
 	}
 
 	set outputMute(value: { source: number; mute: boolean }) {
-		if (this.#outputs.output_volume_mute[value.source] == undefined) throw new Error('Output out of range')
-		if (this.#outputs.output_volume_mute[value.source] == value.mute) return
-		this.#outputs.output_volume_mute[value.source] = value.mute
+		const outputs = this.#requireOutputs()
+		if (outputs.output_volume_mute[value.source] == undefined) throw new Error('Output out of range')
+		if (outputs.output_volume_mute[value.source] == value.mute) return
+		outputs.output_volume_mute[value.source] = value.mute
 		this.emit('outputs')
 	}
 
 	set outputName(value: { source: number; name: string }) {
-		if (this.#outputs.output_name[value.source] == undefined) throw new Error('Output out of range')
-		if (this.#outputs.output_name[value.source] == value.name) return
-		this.#outputs.output_name[value.source] = value.name
+		const outputs = this.#requireOutputs()
+		if (outputs.output_name[value.source] == undefined) throw new Error('Output out of range')
+		if (outputs.output_name[value.source] == value.name) return
+		outputs.output_name[value.source] = value.name
 		this.emit('outputs')
 		this.emit('channelNames')
 	}

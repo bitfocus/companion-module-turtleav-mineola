@@ -14,14 +14,16 @@ import {
 	METER_TRACK_AMOUNT,
 	type CompositeElementSchema,
 } from '../composites.js'
-import { ActionId, MUTE_CHOICES } from '../actions.js'
-import { FeedbackId } from '../feedbacks.js'
+import { ActionIdInput, ActionIdOutput } from '../actions.js'
+import { MUTE_CHOICES } from '../actions/consts.js'
+import { FeedbackIdInput, FeedbackIdOutput } from '../feedbacks.js'
 import type ModuleInstance from '../main.js'
 import type { ModuleTypes } from '../main.js'
-import { createMineola2x2 } from './fixtures.js'
+import { createJef, createMineola2x2 } from './fixtures.js'
+import type { Mineola } from '../mineola.js'
 
 // Built against the captured 2x2 device state: inputs "Ch 1a" / "XLR IN 2", outputs "XLR OUT 1" / "XLR OUT 2"
-function build() {
+function build(mineola: Mineola = createMineola2x2()) {
 	const setPresetDefinitions =
 		vi.fn<
 			(structure: CompanionPresetSection<ModuleTypes>[], presets: CompanionPresetDefinitions<ModuleTypes>) => void
@@ -29,7 +31,7 @@ function build() {
 	const setCompositeElementDefinitions =
 		vi.fn<(defs: CompanionGraphicsCompositeElementDefinitions<CompositeElementSchema>) => void>()
 	const self = {
-		mineola: createMineola2x2(),
+		mineola,
 		setPresetDefinitions,
 		setCompositeElementDefinitions,
 	} as unknown as ModuleInstance
@@ -77,17 +79,17 @@ describe('channel presets', () => {
 	it.each([
 		{
 			presetId: PresetId.InputChannel,
-			name: FeedbackId.InputName,
-			level: FeedbackId.InputSignalLevel,
-			mute: FeedbackId.InputMute,
-			toggleMute: ActionId.InputMute,
+			name: FeedbackIdInput.InputName,
+			level: FeedbackIdInput.InputSignalLevel,
+			mute: FeedbackIdInput.InputMute,
+			toggleMute: ActionIdInput.InputMute,
 		},
 		{
 			presetId: PresetId.OutputChannel,
-			name: FeedbackId.OutputName,
-			level: FeedbackId.OutputSignalLevel,
-			mute: FeedbackId.OutputMute,
-			toggleMute: ActionId.OutputMute,
+			name: FeedbackIdOutput.OutputName,
+			level: FeedbackIdOutput.OutputSignalLevel,
+			mute: FeedbackIdOutput.OutputMute,
+			toggleMute: ActionIdOutput.OutputMute,
 		},
 	])('$presetId: name, meter, red on mute, press toggles mute', (ids) => {
 		const { presets } = build()
@@ -221,5 +223,25 @@ describe('signal meter composite', () => {
 		for (const id of PRESET_IDS) {
 			expect(JSON.stringify(presets[id])).toContain(`"elementId":"${CompositeElementId.Meter}"`)
 		}
+	})
+})
+
+describe('JEF presets', () => {
+	it('offers only its input, as it has no outputs', () => {
+		const { structure, presets } = build(createJef())
+
+		expect(structure).toHaveLength(1)
+		expect(structure[0].definitions).toEqual([
+			{
+				id: 'inputs',
+				type: 'template',
+				name: 'Inputs',
+				presetId: PresetId.InputChannel,
+				templateVariableName: 'channel',
+				templateValues: [{ name: 'Input 1: MIC IN 1', value: 1 }],
+			},
+		])
+		expect(presets[PresetId.InputChannel]).toBeDefined()
+		expect(presets[PresetId.OutputChannel]).toBeUndefined()
 	})
 })
