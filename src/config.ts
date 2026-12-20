@@ -13,7 +13,7 @@ export function GetConfigFields(): SomeCompanionConfigField[] {
 			id: 'host',
 			label: 'Host IP',
 			width: 8,
-			regex: Regex.IP,
+			regex: Regex.IPV4,
 		},
 		{
 			type: 'checkbox',
